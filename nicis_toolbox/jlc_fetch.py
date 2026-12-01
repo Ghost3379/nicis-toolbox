@@ -1,6 +1,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -41,7 +42,7 @@ def print_installation_guide() -> None:
 
 
 def find_jlc_executable() -> Optional[Path]:
-    """Auto-detect JLC2KiCadLib.exe from PATH, env var, or common KiCad install directories."""
+    """Auto-detect JLC2KiCadLib.exe from env var, PATH, active Python, or KiCad/Python installs."""
     # 0. Check explicit environment variable
     custom_env = os.environ.get("JLC2KICAD_EXE")
     if custom_env and Path(custom_env).is_file():
@@ -52,9 +53,21 @@ def find_jlc_executable() -> Optional[Path]:
     if which_path:
         return Path(which_path)
 
-    # 2. Check user's Local AppData (e.g. KiCad 10+, 9, 8, etc.)
+    # 2. Check the currently running Python interpreter's Scripts / bin folder
+    py_dir = Path(sys.executable).resolve().parent
+    for cand in (
+        py_dir / "Scripts" / "JLC2KiCadLib.exe",
+        py_dir / "Scripts" / "JLC2KiCadLib",
+        py_dir / "JLC2KiCadLib.exe",
+        py_dir / "JLC2KiCadLib",
+    ):
+        if cand.is_file():
+            return cand
+
+    # 3. Check user's Local AppData (KiCad & standalone Python installs)
     local_appdata = os.environ.get("LOCALAPPDATA")
     if local_appdata:
+        # KiCad 10+, 9, 8, etc.
         kicad_base = Path(local_appdata) / "Programs" / "KiCad"
         if kicad_base.exists():
             for version_dir in sorted(kicad_base.glob("*"), reverse=True):
@@ -62,7 +75,28 @@ def find_jlc_executable() -> Optional[Path]:
                 if candidate.is_file():
                     return candidate
 
-    # 3. Check Program Files
+        # Standalone Python installs (e.g. Python314, pythoncore-3.14-64)
+        for py_root in (
+            Path(local_appdata) / "Programs" / "Python",
+            Path(local_appdata) / "Python",
+        ):
+            if py_root.exists():
+                for version_dir in sorted(py_root.glob("*"), reverse=True):
+                    candidate = version_dir / "Scripts" / "JLC2KiCadLib.exe"
+                    if candidate.is_file():
+                        return candidate
+
+    # 4. Check Roaming AppData (pip install --user)
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        user_py_base = Path(appdata) / "Python"
+        if user_py_base.exists():
+            for version_dir in sorted(user_py_base.glob("*"), reverse=True):
+                candidate = version_dir / "Scripts" / "JLC2KiCadLib.exe"
+                if candidate.is_file():
+                    return candidate
+
+    # 5. Check Program Files (KiCad)
     for pf_key in ("ProgramFiles", "ProgramFiles(x86)"):
         pf = os.environ.get(pf_key)
         if pf:
@@ -111,6 +145,9 @@ def find_associated_python(exe_path: Path) -> Optional[Path]:
     for cand in candidates:
         if cand.is_file():
             return cand
+
+    if sys.executable and Path(sys.executable).is_file():
+        return Path(sys.executable)
 
     py_which = shutil.which("python") or shutil.which("python3")
     if py_which:
